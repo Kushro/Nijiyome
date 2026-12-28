@@ -580,7 +580,10 @@ class PlayerViewModel(
                     val sess = session ?: return@collect
                     if (s.subtitleStyle != prev.subtitleStyle) sess.setSubtitleStyle(s.subtitleStyle)
                     if (s.stableVolume != prev.stableVolume) sess.setStableVolume(s.stableVolume)
-                    if (s.subtitleTranslation != prev.subtitleTranslation) resetTranslation()
+                    if (s.subtitleTranslation != prev.subtitleTranslation) {
+                        resetTranslation()
+                        if (engine != PlayerEngine.EXTERNAL) sess.setSubtitlesVisible(!translationActive())
+                    }
                 }
             }
         }
@@ -1149,6 +1152,7 @@ class PlayerViewModel(
         s.setPreferredLanguages(settings.sourcePrefs.subLang, settings.sourcePrefs.dubLang)
         if (settings.stableVolume) s.setStableVolume(true)
         if (_state.value.loop) s.setLoop(true)
+        if (external == null && translationActive()) s.setSubtitlesVisible(false)
         // 0.4.0: what the user picked in "Mejoras" (preset, tier, image, aspect...) carries over to the next engine session of this
         // player: a PC -> Phone switch, an engine switch or the next episode went back to the Settings defaults before.
         carriedQuality?.let { s.setQualityRequest(it) }
@@ -2189,6 +2193,10 @@ class PlayerViewModel(
                 if (i >= 0) selectSecondary(null, i)
             }
         }
+        if (translationActive() && timelineKey() != timelineFor) {
+            ensureTranslateLoop()
+            translateWake.trySend(Unit)
+        }
     }
 
     // ---- parity wave A (worker p): translation -------------------------------------------------------------------------------------
@@ -2198,8 +2206,9 @@ class PlayerViewModel(
 
     fun setTranslationEnabled(enabled: Boolean) {
         _state.update { it.copy(translation = it.translation.copy(enabled = enabled, error = null)) }
-        session?.setSubtitlesVisible(true)
-        if (enabled && translationActive()) ensureTranslateLoop() else stopTimeline()
+        val active = translationActive()
+        if (engine != PlayerEngine.EXTERNAL) session?.setSubtitlesVisible(!active)
+        if (active) ensureTranslateLoop() else stopTimeline()
     }
 
     /** Translation is configured and switched on in the player. */
@@ -2248,7 +2257,7 @@ class PlayerViewModel(
         ensureTranslateLoop()
         if (lines.isEmpty()) return
         val known = _screenSubs.value.translated
-        val missing = lines.flatMap { SubtitleText.missingParts(known, it) }.filter { it.isNotEmpty() && it !in timelineSkip }.distinct()
+        val missing = lines.flatMap { SubtitleText.missingParts(known, it, timelineSkip) }.filter { it.isNotEmpty() }.distinct()
         if (missing.isEmpty()) return
         pendingLive = missing
         translateWake.trySend(Unit)
@@ -2427,6 +2436,7 @@ class PlayerViewModel(
         timelineCues = norm
         timelineSkip = skip
         timelineComplete = complete
+        _screenSubs.update { it.copy(skipped = skip) }
         translationSession?.let(::pushTimeline)
         translateWake.trySend(Unit)
     }

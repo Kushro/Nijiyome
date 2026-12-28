@@ -43,11 +43,57 @@ class SubtitleLookaheadTest {
         val tr = mapOf("Hello" to "Hola", "How are you?\nFine" to "¿Cómo estás?\nBien")
         assertEquals("Hola", SubtitleText.lookup(tr, " Hello "))
         assertEquals("Hola\n¿Cómo estás?\nBien", SubtitleText.lookup(tr, "Hello\nHow are you?\nFine"))
-        assertEquals("Hola\nUnknown", SubtitleText.lookup(tr, "Hello\nUnknown"))
+        // Untranslated lines stay hidden instead of flashing the original text.
+        assertEquals("Hola", SubtitleText.lookup(tr, "Hello\nUnknown"))
         assertNull(SubtitleText.lookup(tr, "Nothing\nKnown"))
+        // Karaoke / passthrough lines are intentionally not translated and still show as is.
+        assertEquals("Hola\nLa la la", SubtitleText.lookup(tr, "Hello\nLa la la", passthrough = setOf("La la la")))
+        assertEquals("La la la", SubtitleText.lookup(emptyMap(), "La la la", passthrough = setOf("La la la")))
         assertEquals(listOf("Unknown"), SubtitleText.missingParts(tr, "Hello\nUnknown"))
+        assertEquals(emptyList(), SubtitleText.missingParts(tr, "Hello\nLa la la", passthrough = setOf("La la la")))
         assertEquals(emptyList(), SubtitleText.missingParts(tr, "Hello\nHow are you?\nFine"))
         assertEquals(listOf("Two\nlines"), SubtitleText.missingParts(tr, "Two\nlines"))
+    }
+
+    @Test
+    fun deduplicatesRepeatedSubtitlesAndPreservesDistinctMultiLineEvents() {
+        val tr = mapOf(
+            "Rule 1: world." to "En primer lugar: en este mundo.",
+            "Rule 1: realm." to "En primer lugar: en este reino.",
+            "Line 1\nLine 2" to "Línea 1\nLínea 2",
+            "Wait!\nDon't go!" to "¡Espera!\n¡No te vayas!",
+            "Wait!\nCome back!" to "¡Espera!\n¡Vuelve!",
+            "Stop!" to "¡Alto!",
+            "Halt!" to "¡Alto!",
+        )
+        // Stacked ASS layers repeating the same sentence alongside a distinct line.
+        assertEquals(
+            "En primer lugar: en este mundo.\nEn primer lugar: en este reino.",
+            SubtitleText.lookup(tr, "Rule 1: world.\nRule 1: world.\nRule 1: realm."),
+        )
+        // Duplicated multi-line event collapses to a single occurrence.
+        assertEquals("Línea 1\nLínea 2", SubtitleText.lookup(tr, "Line 1\nLine 2\nLine 1\nLine 2"))
+        // Two distinct multi-line events sharing a line both survive intact.
+        assertEquals(
+            "¡Espera!\n¡No te vayas!\n¡Espera!\n¡Vuelve!",
+            SubtitleText.lookup(tr, "Wait!\nDon't go!\nWait!\nCome back!"),
+        )
+        // Different originals that translate to the exact same text show once.
+        assertEquals("¡Alto!", SubtitleText.lookup(tr, "Stop!\nHalt!"))
+        // Missing parts deduplicate before sending to the translator, and lookup hits the deduplicated key afterwards.
+        val missing = SubtitleText.missingParts(emptyMap(), "First\nFirst\nSecond")
+        assertEquals(listOf("First\nSecond"), missing)
+        val after = mapOf("First\nSecond" to "Primero\nSegundo")
+        assertEquals("Primero\nSegundo", SubtitleText.lookup(after, "First\nFirst\nSecond"))
+        assertEquals(emptyList(), SubtitleText.missingParts(after, "First\nFirst\nSecond"))
+        // Old cached entries that already contained duplicate lines are still cleaned on lookup.
+        val oldCache = mapOf("A\nA\nB" to "TA\nTA\nTB")
+        assertEquals("TA\nTB", SubtitleText.lookup(oldCache, "A\nA\nB"))
+        // Cue list deduplication (Media3 cues / activeAt / whitespace and line-break differences).
+        assertEquals(
+            listOf("Hola mundo", "Otro"),
+            SubtitleText.deduplicate(listOf("  Hola  mundo ", "Hola\nmundo", "Otro", "Otro\nOtro")),
+        )
     }
 
     private fun cues(vararg c: Triple<Long, Long, String>) = c.map { TimedCue(it.first, it.second, it.third) }

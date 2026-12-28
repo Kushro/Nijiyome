@@ -17,6 +17,8 @@ import app.nijiyome.model.PlayerArgs
 import app.nijiyome.model.PlayerEngine
 import app.nijiyome.model.SettingsRepository
 import app.nijiyome.model.StreamSource
+import app.nijiyome.model.SubtitleTranslation
+import app.nijiyome.model.TranslationProvider
 import app.nijiyome.player.PlayableSource
 import app.nijiyome.player.PlaybackListener
 import app.nijiyome.player.PlaybackState
@@ -184,6 +186,40 @@ class PlayerViewModelWithoutMedia3Test {
         assertEquals(PlayerEngine.MEDIA3, availableEngine(PlayerEngine.EXTERNAL, media3 = true, mpv = true, external = false))
     }
 
+    @Test
+    fun translationHidesEngineSubtitlesWithoutFlashingOriginals() {
+        val mpv = FakeMpvFactory()
+        val settings = FakeSettings(
+            AppSettings(
+                playerEngine = PlayerEngine.MPV,
+                subtitleTranslation = SubtitleTranslation(provider = TranslationProvider.GOOGLE, targetLang = "es"),
+            ),
+        )
+        val vm = PlayerViewModel(
+            args = args,
+            metadata = NoMetadata,
+            extensions = NoExtensions,
+            history = NoHistory,
+            link = NoLinkRepository,
+            remote = NoRemotePlayback,
+            media3 = null,
+            flush = null,
+            settingsRepository = settings,
+            torrents = null,
+            mpvFactory = mpv,
+            subtitleTools = null,
+            secrets = null,
+            linkDecodeLimits = { null },
+            externalPlayer = null,
+        )
+        val session = mpv.created.single()
+        assertEquals(listOf(false), session.subtitleVisibilityChanges)
+        vm.setTranslationEnabled(false)
+        assertEquals(listOf(false, true), session.subtitleVisibilityChanges)
+        vm.setTranslationEnabled(true)
+        assertEquals(listOf(false, true, false), session.subtitleVisibilityChanges)
+    }
+
     private class FakeMpvFactory : PlayerSessionFactory {
         val created = mutableListOf<FakeSession>()
 
@@ -193,6 +229,7 @@ class PlayerViewModelWithoutMedia3Test {
 
     private class FakeSession : PlayerSession {
         val loaded = mutableListOf<String>()
+        val subtitleVisibilityChanges = mutableListOf<Boolean>()
         private val _state = MutableStateFlow(PlaybackState())
         override val state: StateFlow<PlaybackState> = _state
 
@@ -212,6 +249,9 @@ class PlayerViewModelWithoutMedia3Test {
         override fun selectAudio(id: Int) = Unit
         override fun setPreferredLanguages(subtitle: String?, audio: String?) = Unit
         override fun setSubtitleStyle(style: SubtitleStyle) = Unit
+        override fun setSubtitlesVisible(visible: Boolean) {
+            subtitleVisibilityChanges += visible
+        }
         override fun currentPositionMs(): Long = 0
         override fun release() = Unit
     }

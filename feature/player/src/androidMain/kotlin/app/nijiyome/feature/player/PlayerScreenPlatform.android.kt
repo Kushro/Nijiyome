@@ -504,7 +504,8 @@ internal actual fun media3CueTexts(session: PlayerSession): List<String> {
     return cueTexts(cues)
 }
 
-private fun cueTexts(cues: List<Cue>): List<String> = cues.mapNotNull { it.text?.toString()?.takeIf { t -> t.isNotBlank() } }
+private fun cueTexts(cues: List<Cue>): List<String> =
+    app.nijiyome.player.SubtitleText.deduplicate(cues.mapNotNull { it.text?.toString()?.takeIf { t -> t.isNotBlank() } })
 
 /**
  * Media3 subtitle cues drawn by us (ContentFrame does not render text): Settings › Estilo de subtítulos = scale, background box opacity,
@@ -512,7 +513,7 @@ private fun cueTexts(cues: List<Cue>): List<String> = cues.mapNotNull { it.text?
  */
 @Composable
 internal fun SubtitleOverlay(cues: List<Cue>, style: SubtitleStyle, modifier: Modifier = Modifier) {
-    val texts = cues.mapNotNull { it.text?.toString()?.takeIf { t -> t.isNotBlank() } }
+    val texts = cueTexts(cues)
     if (texts.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
     val family = when (style.font) {

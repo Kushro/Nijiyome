@@ -85,6 +85,7 @@ data class ScreenSubtitles(
     val secondary: List<TimedCue>? = null,
     val secondaryLabel: String? = null,
     val translated: Map<String, String> = emptyMap(),
+    val skipped: Set<String> = emptySet(),
 )
 
 /** A subtitle file loaded with "Load file…" while the Media3 engine plays (the screen draws it). */
