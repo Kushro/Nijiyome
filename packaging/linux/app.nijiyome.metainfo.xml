@@ -51,6 +51,11 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="1.3.6" date="2026-12-27">
+      <description>
+        <p>Subtitle fixes: identical simultaneous subtitle lines (such as stacked ASS layers or duplicate cues) are now shown only once, and subtitle translation no longer flashes the untranslated original text before the translated line appears.</p>
+      </description>
+    </release>
     <release version="1.3.5" date="2026-11-28">
       <description>
         <p>Tonight on Home in five layouts to choose from in Settings: Featured and list (the new default), Like New episodes, Grid, Three branches and The night on a branch, with the episode details written inside the paper card. Cards in a row now share one height, Pastel on a branch can hang every card at the same height, and the hero buttons no longer sit on the carousel bar.</p>

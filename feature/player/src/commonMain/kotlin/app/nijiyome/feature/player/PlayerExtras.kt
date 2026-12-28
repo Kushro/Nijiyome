@@ -167,7 +167,7 @@ internal fun ScreenSubtitleLayer(
 ) {
     val subs by vm.screenSubs.collectAsState()
     val state by vm.state.collectAsState()
-    val translating = vm.translationActive()
+    val translating = state.translation.let { it.available && it.enabled }
     val media3 = session.isMedia3
     val needsTick = media3 || translating
     val pos = rememberFinePosition(session, needsTick)
@@ -188,16 +188,18 @@ internal fun ScreenSubtitleLayer(
         translating -> listOfNotNull(ps.subText)
         else -> emptyList()
     }
-    LaunchedEffect(translating, media3) { if (!media3) vm.onTranslationDrawing(translating) }
-    LaunchedEffect(primary, translating) { if (translating) vm.translateLines(primary) }
+    LaunchedEffect(session, translating, media3) { if (!media3) vm.onTranslationDrawing(translating) }
+    LaunchedEffect(primary, translating, state.settings.subtitleTranslation) { if (translating) vm.translateLines(primary) }
     // 0.4.0 (sub-translation): per-event lookup (mpv joins simultaneous events in one `sub-text`), and leftover ASS vector drawings
     // ("m 0 0 l 100 0 ...", what engines leave of `{\p1}` signs) are never drawn as text.
+    // While translation is active, untranslated lines stay hidden until translated (no original-then-translated flash), and identical
+    // simultaneous subtitles are shown once.
     val shown = if (translating) {
-        primary.mapNotNull { line -> SubtitleText.lookup(subs.translated, line) ?: SubtitleText.normalize(line).takeIf { it.isNotEmpty() } }
+        SubtitleText.deduplicateBlocks(primary.mapNotNull { line -> SubtitleText.lookup(subs.translated, line, subs.skipped) })
     } else {
-        primary.filterNot { SubtitleText.isDrawingLike(it.trim()) }
+        SubtitleText.deduplicate(primary)
     }
-    val secondary = subs.secondary?.let { SubtitleParser.activeAt(it, SubtitleDelay.lookupPositionMs(pos, delayMs)) }.orEmpty()
+    val secondary = subs.secondary?.let { SubtitleText.deduplicate(SubtitleParser.activeAt(it, SubtitleDelay.lookupPositionMs(pos, delayMs))) }.orEmpty()
 
     // 0.4.1: sizes, margins and position follow the video area like libmpv's (ScreenSubtitleSpec), so both engines match.
     // The size unit is the short side of the player (the height in landscape, unchanged there): in portrait the full height

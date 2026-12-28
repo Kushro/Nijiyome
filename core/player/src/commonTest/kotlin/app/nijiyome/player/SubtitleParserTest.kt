@@ -31,4 +31,14 @@ class SubtitleParserTest {
         val cues = listOf(TimedCue(0, 1, "a"), TimedCue(1, 2, "b"), TimedCue(2, 3, "a"))
         assertEquals(listOf("a", "b"), SubtitleParser.uniqueTexts(cues))
     }
+
+    @Test
+    fun activeAtDeduplicatesSimultaneousIdenticalCues() {
+        val cues = listOf(
+            TimedCue(1_000, 4_000, "Same line"),
+            TimedCue(1_000, 4_000, "Same line"),
+            TimedCue(1_500, 3_500, "Different line"),
+        )
+        assertEquals(listOf("Same line", "Different line"), SubtitleParser.activeAt(cues, 2_000))
+    }
 }

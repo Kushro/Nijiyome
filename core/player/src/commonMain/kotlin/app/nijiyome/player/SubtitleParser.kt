@@ -62,7 +62,7 @@ object SubtitleParser {
             i--
             scanned++
         }
-        return out.asReversed()
+        return SubtitleText.deduplicate(out.asReversed())
     }
 
     /** Distinct non-blank texts in order of appearance (what pre-translation sends). */

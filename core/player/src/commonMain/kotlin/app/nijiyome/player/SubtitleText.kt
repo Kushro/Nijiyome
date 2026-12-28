@@ -22,6 +22,31 @@ object SubtitleText {
             .filter { it.isNotEmpty() && !isDrawingLike(it) }
             .joinToString("\n")
 
+    /**
+     * Normalizes [text] and drops repeated lines while keeping order of first appearance (handles stacked ASS layers in mpv `sub-text`).
+     */
+    fun deduplicateLines(text: String): String =
+        normalize(text).split('\n').filter { it.isNotEmpty() }.distinct().joinToString("\n")
+
+    /**
+     * Drops empty and duplicate subtitle blocks while keeping order of first appearance. Blocks that differ only in whitespace or
+     * line-break placement compare equal.
+     */
+    fun deduplicateBlocks(blocks: List<String>): List<String> {
+        val seen = HashSet<String>(blocks.size)
+        val out = ArrayList<String>(blocks.size)
+        for (block in blocks) {
+            val norm = normalize(block)
+            if (norm.isEmpty()) continue
+            if (seen.add(norm.replace('\n', ' '))) out += norm
+        }
+        return out
+    }
+
+    /** Deduplicates repeated lines within each entry and repeated entries across [lines], dropping blank and drawing-only text. */
+    fun deduplicate(lines: List<String>): List<String> =
+        deduplicateBlocks(lines.map(::deduplicateLines))
+
     /** Leftover vector drawing commands (never translated, never drawn by the screen). */
     fun isDrawingLike(line: String): Boolean = line.length >= 7 && DRAWING_LINE.matches(line)
 
@@ -78,55 +103,74 @@ object SubtitleText {
     }
 
     /**
-     * Translation of a live string: the exact key, else the string rebuilt from consecutive lines that are known keys (mpv joins
-     * simultaneous events with '\n'; each event may itself span lines). Lines without a translation stay as they are; null when no
-     * part is translated.
+     * Translation of a live string: exact match (raw or deduplicated), else the string rebuilt from consecutive lines that are known
+     * keys (mpv joins simultaneous events with '\n'; each event may itself span lines). Untranslated lines are omitted (unless in
+     * [passthrough], e.g. karaoke lyrics that are never translated) so original text never flashes before its translation arrives;
+     * duplicate blocks are shown once. Returns null when nothing is ready to show.
      */
-    fun lookup(translated: Map<String, String>, text: String): String? {
-        if (translated.isEmpty()) return null
+    fun lookup(translated: Map<String, String>, text: String, passthrough: Set<String> = emptySet()): String? {
+        if (translated.isEmpty() && passthrough.isEmpty()) return null
         val key = normalize(text)
-        translated[key]?.let { return it }
+        if (key.isEmpty()) return null
+        val dedupKey = deduplicateLines(key)
+        translated[key]?.let { return deduplicateLines(it).takeIf { s -> s.isNotEmpty() } }
+        if (key in passthrough) return dedupKey
+        if (dedupKey != key) {
+            translated[dedupKey]?.let { return deduplicateLines(it).takeIf { s -> s.isNotEmpty() } }
+            if (dedupKey in passthrough) return dedupKey
+        }
         val lines = key.split('\n')
         if (lines.size < 2) return null
         val out = ArrayList<String>(lines.size)
-        var any = false
         var i = 0
         while (i < lines.size) {
             var matched = false
             // Longest run first: a two-line event must win over its first line alone.
             for (j in lines.size downTo i + 1) {
                 val run = lines.subList(i, j).joinToString("\n")
-                val t = translated[run] ?: continue
-                out += t
-                i = j
-                matched = true
-                any = true
-                break
+                val t = translated[run]
+                if (t != null) {
+                    val clean = deduplicateLines(t)
+                    if (clean.isNotEmpty()) out += clean
+                    i = j
+                    matched = true
+                    break
+                }
+                if (run in passthrough) {
+                    out += deduplicateLines(run)
+                    i = j
+                    matched = true
+                    break
+                }
             }
-            if (!matched) {
-                out += lines[i]
-                i++
-            }
+            if (!matched) i++
         }
-        return if (any) out.joinToString("\n") else null
+        val unique = deduplicateBlocks(out)
+        return if (unique.isNotEmpty()) unique.joinToString("\n") else null
     }
 
     /** Lines of [text] (normalized) that [lookup] cannot cover: what still needs a request. Empty when fully known. */
-    fun missingParts(translated: Map<String, String>, text: String): List<String> {
+    fun missingParts(translated: Map<String, String>, text: String, passthrough: Set<String> = emptySet()): List<String> {
         val key = normalize(text)
-        if (key.isEmpty() || key in translated) return emptyList()
+        if (key.isEmpty() || key in translated || key in passthrough) return emptyList()
+        val dedupKey = deduplicateLines(key)
+        if (dedupKey in translated || dedupKey in passthrough) return emptyList()
         val lines = key.split('\n')
         val out = ArrayList<String>()
         var i = 0
         var pending = ArrayList<String>()
+        fun flushPending() {
+            if (pending.isEmpty()) return
+            val part = deduplicateLines(pending.joinToString("\n"))
+            if (part.isNotEmpty() && part !in translated && part !in passthrough) out += part
+            pending = ArrayList()
+        }
         while (i < lines.size) {
             var matched = false
             for (j in lines.size downTo i + 1) {
-                if (lines.subList(i, j).joinToString("\n") in translated) {
-                    if (pending.isNotEmpty()) {
-                        out += pending.joinToString("\n")
-                        pending = ArrayList()
-                    }
+                val run = lines.subList(i, j).joinToString("\n")
+                if (run in translated || run in passthrough) {
+                    flushPending()
                     i = j
                     matched = true
                     break
@@ -137,8 +181,7 @@ object SubtitleText {
                 i++
             }
         }
-        if (pending.isNotEmpty()) out += pending.joinToString("\n")
-        // Nothing of it known: ask for the whole string as one unit (keeps a multi-line event together).
-        return if (out.size == 1 && out[0] == key) listOf(key) else out
+        flushPending()
+        return out.distinct()
     }
 }
