@@ -3,7 +3,10 @@ package app.nijiyome.extensionserver
 
 import app.nijiyome.extensions.ExternalCandidateSource
 import app.nijiyome.model.Media
+import app.nijiyome.model.Quality
+import app.nijiyome.model.SettingsRepository
 import app.nijiyome.model.SourceCandidate
+import app.nijiyome.model.SourcePrefs
 import app.nijiyome.model.extensionSearchTitles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +51,7 @@ class ServerCandidateSource(
     private val clock: () -> Long = System::currentTimeMillis,
     private val lateBudgetMs: Long = LATE_BUDGET_MS,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val settings: SettingsRepository? = null,
 ) : ExternalCandidateSource {
     private val cache = LinkedHashMap<String, Pair<Long, List<SourceCandidate>>>()
 
@@ -61,11 +65,12 @@ class ServerCandidateSource(
     override suspend fun candidates(media: Media, episode: Int): List<SourceCandidate> {
         val servers = repository.enabledServers()
         if (servers.isEmpty()) return emptyList()
-        val request = requestOf(media, episode)
+        val prefs = settings?.settings?.value?.sourcePrefs
+        val request = requestOf(media, episode, prefs)
         return coroutineScope {
             servers.map { conn ->
                 async {
-                    val progress = progressOf(conn, media, episode, request)
+                    val progress = progressOf(conn, media, episode, prefs, request)
                     withTimeoutOrNull(budgetMs) { progress.first { it.done } }?.candidates ?: progress.value.candidates
                 }
             }.awaitAll().flatten()
@@ -78,13 +83,14 @@ class ServerCandidateSource(
             send(emptyList())
             return@channelFlow
         }
-        val request = requestOf(media, episode)
+        val prefs = settings?.settings?.value?.sourcePrefs
+        val request = requestOf(media, episode, prefs)
         val latest = Array(servers.size) { emptyList<SourceCandidate>() }
         val lock = Any()
         coroutineScope {
             servers.forEachIndexed { i, conn ->
                 launch {
-                    val progress = progressOf(conn, media, episode, request)
+                    val progress = progressOf(conn, media, episode, prefs, request)
                     progress.transformWhile { emit(it); !it.done }.collect { p ->
                         val all = synchronized(lock) {
                             latest[i] = p.candidates
@@ -98,8 +104,9 @@ class ServerCandidateSource(
     }
 
     /** The cached result as a finished [Progress], the running request, or a new one started in [scope]. */
-    private fun progressOf(conn: ExtensionServerConnection, media: Media, episode: Int, request: JsonObject): StateFlow<Progress> {
-        val key = "${conn.id}|${conn.token.hashCode()}|${media.ref}|$episode"
+    private fun progressOf(conn: ExtensionServerConnection, media: Media, episode: Int, prefs: SourcePrefs?, request: JsonObject): StateFlow<Progress> {
+        val langKey = prefs?.let { "|${it.subLang.trim().lowercase()}/${it.dubLang.trim().lowercase()}" }.orEmpty()
+        val key = "${conn.id}|${conn.token.hashCode()}|${media.ref}|$episode$langKey"
         synchronized(cache) {
             cache[key]?.takeIf { clock() - it.first < cacheTtlMs }?.let { return MutableStateFlow(Progress(it.second, done = true)) }
         }
@@ -151,14 +158,24 @@ class ServerCandidateSource(
         const val CACHE_TTL_MS = 3 * 60_000L
         private const val CACHE_MAX = 16
 
-        /** Same body the classic client sends (`{ anilistId, title, episode }`), plus the other titles and the MAL id when known. */
-        fun requestOf(media: Media, episode: Int): JsonObject = buildJsonObject {
+        /** Same body the classic client sends (`{ anilistId, title, episode }`), plus the other titles, MAL/Kitsu ids, episodeCount and language prefs. */
+        fun requestOf(media: Media, episode: Int, prefs: SourcePrefs? = null): JsonObject = buildJsonObject {
             media.ref.anilistId?.let { put("anilistId", it) }
             media.ref.malId?.let { put("malId", it) }
+            media.ref.kitsuId?.let { put("kitsuId", it) }
             put("title", media.title)
             val titles = media.extensionSearchTitles()
             put("titles", JsonArray(titles.map { JsonPrimitive(it) }))
             put("episode", episode)
+            media.episodes?.let { put("episodeCount", it) }
+            prefs?.let { p ->
+                val sub = p.subLang.trim().lowercase()
+                val dub = p.dubLang.trim().lowercase()
+                if (sub.isNotEmpty()) put("preferredLanguage", sub)
+                val langs = listOf(sub, dub).filter { it.isNotEmpty() }.distinct()
+                if (langs.isNotEmpty()) put("preferredLanguages", langs.joinToString(","))
+                if (p.minQuality.rank() > Quality.P1080.rank()) put("resolution", p.minQuality.label())
+            }
         }
     }
 }

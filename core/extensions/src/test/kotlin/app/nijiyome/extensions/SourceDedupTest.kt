@@ -39,4 +39,57 @@ class SourceDedupTest {
         val remote = listOf(web("server:pc/toko", "Toko · sala", "anizone", "http://pc/x"))
         assertEquals(remote, SourceDedup.withoutRemoteDuplicates(emptyList(), remote))
     }
+
+    @Test
+    fun duplicateRemoteTorrentEnrichesLocalMetadata() {
+        val hash = "57e72d46a0c1ba4c4b3dbd0e9af87d45cd0a3fcb"
+        val local = listOf(
+            SourceCandidate(
+                extId = "toko", extName = "Toko", kind = SourceKind.TORRENT, label = "Erai-raws",
+                quality = Quality.UNKNOWN, torrent = TorrentInfo(hash),
+            ),
+        )
+        val remote = listOf(
+            SourceCandidate(
+                extId = "stremio:torrentio", extName = "Torrentio", kind = SourceKind.TORRENT, label = "Erai-raws",
+                quality = Quality.P1080, subs = listOf("es-419", "en"), dubs = listOf("ja"),
+                torrent = TorrentInfo(hash, sizeBytes = 15_000_000_000L, seeders = 140, leechers = 9),
+                tags = app.nijiyome.model.ReleaseTags(multiSub = true, batch = true),
+            ),
+        )
+        val out = SourceDedup.withoutRemoteDuplicates(local, remote)
+        assertEquals(1, out.size)
+        val merged = out.single()
+        assertEquals("toko", merged.extId)
+        assertEquals(Quality.P1080, merged.quality)
+        assertEquals(listOf("es-419", "en"), merged.subs)
+        assertEquals(listOf("ja"), merged.dubs)
+        assertEquals(140, merged.torrent!!.seeders)
+        assertEquals(true, merged.tags.multiSub)
+        assertEquals(true, merged.tags.batch)
+    }
+
+    @Test
+    fun duplicateRemoteTorrentsAcrossExternalSourcesAreMerged() {
+        val hash = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+        val fromServer = SourceCandidate(
+            extId = "server:pc/toko", extName = "Toko · pc", kind = SourceKind.TORRENT, label = "Erai-raws",
+            quality = Quality.P1080, torrent = TorrentInfo(hash, seeders = 120),
+            tags = app.nijiyome.model.ReleaseTags(batch = true),
+        )
+        val fromStremio = SourceCandidate(
+            extId = "stremio:torrentio", extName = "Torrentio", kind = SourceKind.TORRENT, label = "Erai-raws",
+            quality = Quality.P1080, subs = listOf("es-419", "en"),
+            torrent = TorrentInfo(hash, seeders = 90, sizeBytes = 15_000_000_000L),
+            tags = app.nijiyome.model.ReleaseTags(multiSub = true),
+        )
+        val out = SourceDedup.withoutRemoteDuplicates(emptyList(), listOf(fromServer, fromStremio))
+        assertEquals(1, out.size)
+        val merged = out.single()
+        assertEquals(120, merged.torrent!!.seeders)
+        assertEquals(15_000_000_000L, merged.torrent!!.sizeBytes)
+        assertEquals(listOf("es-419", "en"), merged.subs)
+        assertEquals(true, merged.tags.multiSub)
+        assertEquals(true, merged.tags.batch)
+    }
 }

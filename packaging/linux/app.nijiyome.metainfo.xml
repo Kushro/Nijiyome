@@ -51,6 +51,12 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="1.3.7" date="2026-12-29">
+      <description>
+        <p>Torrent discovery and subtitle/dub detection: wires __nijiyome_anitomy__ / __tatakai_anitomy__ to the native release parser so .kai extensions recognize multi-sub and batch titles such as 01 ~ 12 [Multiple Subtitle], forwards preferred subtitle/audio languages and MAL/Kitsu IDs to extension queries, parses language tags, flags, trackers and sizes from Stremio torrent streams, and merges duplicate torrent metadata across indexes.</p>
+        <p>Subtitle/dub ranking and filtering: recognizes Multiple Subtitle(s), Erai-raws bracketed language packs, Spanish/Latino/Castellano subs and dubs without confusing subtitle tags for dubs, matches regional language codes (es-419, es-es, pt-br) against preferred languages, and gives unenumerated multi-sub releases a ranking bonus and filter match when prioritizing Spanish or other common subtitle languages.</p>
+      </description>
+    </release>
     <release version="1.3.6" date="2026-12-27">
       <description>
         <p>Subtitle fixes: identical simultaneous subtitle lines (such as stacked ASS layers or duplicate cues) are now shown only once, and subtitle translation no longer flashes the untranslated original text before the translated line appears.</p>

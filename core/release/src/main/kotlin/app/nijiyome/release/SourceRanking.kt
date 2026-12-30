@@ -39,6 +39,13 @@ const val FOREIGN_DUB_PENALTY: Float = 15f
 const val BATCH_PENALTY: Float = 5f
 
 /**
+ * Bonus for an unenumerated `tags.multiSub` release (such as `[Multiple Subtitle]` or `[Multi-Subs]` packs from Nyaa.si) when the user
+ * prefers a subtitle language and the release did not list a conflicting multi-language track set. Kept below the explicit `+10f`
+ * language match so confirmed tracks in `prefs.subLang` still win ties, while outweighing [BATCH_PENALTY] against English-only singles.
+ */
+const val MULTI_SUB_BONUS: Float = 7f
+
+/**
  * `reliability*50 ± 20 (preferred kind) + 6*min(rank,3) − 25 if below minQuality + 10 (subLang in subs) + 6 (dubLang in dubs)
  * − FOREIGN_DUB_PENALTY if the only audio is another language (not dual audio)
  * + torrent: min(seeders,500)/50 − 20 if seeders < 20 (known seeders only) + SEADEX_BEST_BONUS if tags.seadexBest − BATCH_PENALTY if
@@ -52,8 +59,16 @@ fun score(c: SourceCandidate, prefs: SourcePrefs, extEnabled: Boolean): Float {
     val q = c.quality.rank()
     v += minOf(q, 3).toFloat() * 6f
     if (q < prefs.minQuality.rank()) v -= 25f
-    if (c.subs.any { it == prefs.subLang }) v += 10f
-    if (c.dubs.any { it == prefs.dubLang }) {
+    val wantSub = prefs.subLang.trim()
+    val hasExplicitSub = wantSub.isNotEmpty() && c.subs.any { langMatchesPref(it, wantSub) }
+    val hasMultiSub = wantSub.isNotEmpty() && c.tags.multiSub && c.subs.size <= 1
+    if (hasExplicitSub) {
+        v += 10f
+    } else if (hasMultiSub) {
+        v += MULTI_SUB_BONUS
+    }
+    val wantDub = prefs.dubLang.trim()
+    if (wantDub.isNotEmpty() && c.dubs.any { langMatchesPref(it, wantDub) }) {
         v += 6f
     } else if (c.dubs.isNotEmpty() && !c.tags.dualAudio) {
         // Only other audio (aniliberty's Russian-dubbed packs for a JA-audio user, BUG-029).
@@ -101,3 +116,41 @@ fun updateReliability(prev: Float, ok: Boolean): Float {
 
 /** Lowercase ISO 639-1 (`es-419` -> `es`), dropping `und` / empty / duplicates, first-seen order. */
 fun langCodes(tags: Iterable<String>): List<String> = normalizeLangCodes(tags)
+
+private val PREF_LANG_ALIASES = mapOf(
+    "spa" to "es", "esp" to "es", "esl" to "es", "sp" to "es",
+    "eng" to "en",
+    "jpn" to "ja", "jap" to "ja", "jp" to "ja",
+    "por" to "pt", "br" to "pt",
+    "fre" to "fr", "fra" to "fr",
+    "ger" to "de", "deu" to "de",
+    "ita" to "it",
+    "rus" to "ru",
+    "ara" to "ar",
+    "chi" to "zh", "zho" to "zh", "chs" to "zh", "cht" to "zh", "cn" to "zh",
+    "kor" to "ko", "kr" to "ko",
+    "ind" to "id", "vie" to "vi", "tha" to "th", "pol" to "pl", "tur" to "tr", "hin" to "hi", "ukr" to "uk",
+    "msa" to "ms", "may" to "ms", "dut" to "nl", "nld" to "nl", "swe" to "sv", "fin" to "fi", "nor" to "no",
+    "dan" to "da", "heb" to "he", "gre" to "el", "ell" to "el", "cze" to "cs", "ces" to "cs", "hun" to "hu",
+    "rum" to "ro", "ron" to "ro",
+)
+
+private fun splitNormalizedLang(raw: String): Pair<String, String?>? {
+    val clean = raw.trim().lowercase(java.util.Locale.ROOT).replace('_', '-')
+    if (clean.isEmpty() || clean == "und" || clean == "unk") return null
+    val parts = clean.split('-', limit = 2)
+    val base = PREF_LANG_ALIASES[parts[0]] ?: parts[0]
+    val region = parts.getOrNull(1)?.takeIf { it.isNotEmpty() }
+    return base to region
+}
+
+/**
+ * Matches a candidate's language tag ([have], e.g. `es-419`, `es-es`, `spa`, `ES`) against a user preference ([want], e.g. `es` or `es-419`).
+ * A bare preference (`es`) matches any regional variant (`es`, `es-419`, `es-es`); a regional preference matches the same region or the bare code.
+ */
+internal fun langMatchesPref(have: String, want: String): Boolean {
+    val (haveBase, haveRegion) = splitNormalizedLang(have) ?: return false
+    val (wantBase, wantRegion) = splitNormalizedLang(want) ?: return false
+    if (haveBase != wantBase) return false
+    return wantRegion == null || haveRegion == null || haveRegion == wantRegion
+}

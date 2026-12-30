@@ -81,7 +81,16 @@ fun ruleMisses(s: RankedSource, prefs: SourcePrefs): List<RuleMiss> = buildList 
     if (c.quality != Quality.UNKNOWN && c.quality.rank() < prefs.minQuality.rank()) add(RuleMiss.BELOW_QUALITY)
     if (prefs.prefer != null && c.kind != prefs.prefer) add(RuleMiss.OTHER_KIND)
     val want = prefs.subLang.trim()
-    if (want.isNotEmpty() && c.subs.isNotEmpty() && c.subs.none { langCode(it).startsWith(langCode(want)) }) add(RuleMiss.NO_PREFERRED_SUBS)
+    val wantCode = langCode(want)
+    val unenumeratedMultiSub = c.tags.multiSub && c.subs.size <= 1
+    if (wantCode.isNotEmpty() && c.subs.isNotEmpty() && !unenumeratedMultiSub &&
+        c.subs.none { have ->
+            val h = langCode(have)
+            h.equals(wantCode, ignoreCase = true) || h.startsWith("$wantCode-", ignoreCase = true) || wantCode.startsWith("$h-", ignoreCase = true)
+        }
+    ) {
+        add(RuleMiss.NO_PREFERRED_SUBS)
+    }
     if (reliabilityTone(c.reliability) == RelTone.LOW) add(RuleMiss.LOW_RELIABILITY)
 }
 

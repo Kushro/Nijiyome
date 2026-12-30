@@ -352,9 +352,23 @@ private fun whyChosen(s: RankedSource, prefs: SourcePrefs): List<String> {
         if (c.quality != Quality.UNKNOWN && c.quality.rank() >= prefs.minQuality.rank()) add(c.quality.label())
         if (prefs.prefer != null && c.kind == prefs.prefer) add(stringResource(if (c.kind == SourceKind.TORRENT) UiR.string.src_torrent else UiR.string.src_web))
         val sub = langCode(prefs.subLang)
-        if (sub.isNotEmpty() && c.subs.any { langCode(it).startsWith(sub) }) add(stringResource(Res.string.rd_s4_src_why_subs, sub))
+        val hasExplicitSub = sub.isNotEmpty() && c.subs.any { have ->
+            val h = langCode(have)
+            h.equals(sub, ignoreCase = true) || h.startsWith("$sub-", ignoreCase = true) || sub.startsWith("$h-", ignoreCase = true)
+        }
+        if (hasExplicitSub) {
+            add(stringResource(Res.string.rd_s4_src_why_subs, sub))
+        } else if (sub.isNotEmpty() && c.tags.multiSub && c.subs.size <= 1) {
+            add(stringResource(Res.string.src_tag_multi_sub))
+        }
         val dub = langCode(prefs.dubLang)
-        if (dub.isNotEmpty() && c.dubs.any { langCode(it).startsWith(dub) }) add(stringResource(Res.string.rd_s4_src_why_dub, dub))
+        if (dub.isNotEmpty() && c.dubs.any { have ->
+                val h = langCode(have)
+                h.equals(dub, ignoreCase = true) || h.startsWith("$dub-", ignoreCase = true) || dub.startsWith("$h-", ignoreCase = true)
+            }
+        ) {
+            add(stringResource(Res.string.rd_s4_src_why_dub, dub))
+        }
         add(stringResource(Res.string.rd_s4_src_why_rel, (c.reliability * 100).toInt()))
     }
 }

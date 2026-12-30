@@ -3,6 +3,7 @@ package app.nijiyome.extensionserver
 
 import app.nijiyome.extensions.ExternalCandidateSource
 import app.nijiyome.extensions.ExternalCustomSources
+import app.nijiyome.model.SettingsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,7 +56,7 @@ fun extensionServerModule(store: Scope.() -> ExtensionServerStore, deviceLabel: 
     single { store() }
     single { ExtensionServerRepositoryImpl(store = get(), client = get(), deviceLabel = deviceLabel()) }
     single<ExtensionServerRepository> { get<ExtensionServerRepositoryImpl>() }
-    single { ServerCandidateSource(repository = get(), client = get()) } bind ExternalCandidateSource::class
+    single { ServerCandidateSource(repository = get(), client = get(), settings = getOrNull<SettingsRepository>()) } bind ExternalCandidateSource::class
     // parity wave B (16 §3.4, worker t; ext.ecosystems.via-server): the PC servers' custom sources as provider pages.
     single { ServerCustomSources(repository = get(), client = get()) } bind ExternalCustomSources::class
     single { PendingServerLink() }

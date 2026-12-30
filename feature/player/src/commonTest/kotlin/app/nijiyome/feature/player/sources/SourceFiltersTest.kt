@@ -206,4 +206,30 @@ class SourceFiltersTest {
         assertEquals("JA", langsShort(listOf("ja", "JAPANESE"), "ja"))
         assertNull(langsShort(emptyList(), "es"))
     }
+
+    @Test
+    fun unenumeratedMultiSubMatchesCommonSubtitleLanguageFilterAndNormalizesIso3() {
+        assertEquals("ES-419", langCode("spa-la"))
+        assertEquals("PT-BR", langCode("por-br"))
+        assertEquals("ES", langCode("esp"))
+        assertEquals("EN", langCode("eng"))
+
+        val eraiBatch = RankedSource(
+            candidate = SourceCandidate(
+                extId = "toko", extName = "Toko", kind = SourceKind.TORRENT, label = "Erai-raws",
+                quality = Quality.P1080, subs = emptyList(), dubs = listOf("ja"),
+                tags = ReleaseTags(group = "Erai-raws", multiSub = true, batch = true, episodes = EpisodeRange(1, 12)),
+            ),
+            score = 0.85f,
+        )
+        val engOnly = RankedSource(
+            candidate = SourceCandidate(
+                extId = "toko", extName = "Toko", kind = SourceKind.TORRENT, label = "SubsPlease",
+                quality = Quality.P1080, subs = listOf("en"), dubs = listOf("ja"),
+            ),
+            score = 0.8f,
+        )
+        val filtered = SourceFilters(subLangs = setOf("ES")).apply(listOf(eraiBatch, engOnly))
+        assertEquals(listOf("Erai-raws"), filtered.map { it.candidate.label })
+    }
 }

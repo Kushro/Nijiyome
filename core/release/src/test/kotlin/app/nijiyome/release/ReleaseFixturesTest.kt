@@ -73,4 +73,21 @@ class ReleaseFixturesTest {
             assertEquals(false, parseRelease(name).seadexBest)
         }
     }
+
+    @Test
+    fun parsesEraiRawsNoGameNoLifeBatchAndExtendedAudioSubTags() {
+        val ngnl = parseRelease("[Erai-raws] No Game No Life - 01 ~ 12 [1080p][Multiple Subtitle]")
+        assertEquals("Erai-raws", ngnl.group)
+        assertEquals("No Game No Life", ngnl.title)
+        assertEquals(app.nijiyome.model.EpisodeRange(1, 12), ngnl.episodes)
+        assertEquals(app.nijiyome.model.Quality.P1080, ngnl.resolution)
+        assertEquals(app.nijiyome.model.ReleaseSource.WEB, ngnl.source)
+        assertEquals(true, ngnl.multiSub)
+        assertEquals(true, ngnl.batch)
+
+        val compact = parseRelease("[Group] Show - 01 ~ 12 [1080p][MultipleSubtitles][Tri-Audio]")
+        assertEquals(true, compact.multiSub)
+        assertEquals(true, compact.dualAudio)
+        assertEquals(true, compact.batch)
+    }
 }

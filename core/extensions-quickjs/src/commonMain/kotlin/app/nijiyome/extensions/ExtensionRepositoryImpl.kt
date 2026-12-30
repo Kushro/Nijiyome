@@ -312,7 +312,7 @@ class ExtensionRepositoryImpl(
                 .map { it.manifest }
         }
         if (candidates.isEmpty()) return emptyList()
-        val params = streamParams(media, episode)
+        val params = streamParams(media, episode, settings?.settings?.value?.sourcePrefs)
         return coroutineScope {
             candidates.map { m ->
                 async(io) {
@@ -413,11 +413,13 @@ class ExtensionRepositoryImpl(
      * cache), with the ids of the runnable extensions. The complete list is cached when every route answered or ran out of time.
      */
     private fun localCandidatesFlow(media: Media, episode: Int): Flow<Pair<List<SourceCandidate>, Set<String>>> = channelFlow {
+        val prefs = settings?.settings?.value?.sourcePrefs
         var cacheKey = ""
         val snapshot: List<Pair<ExtensionManifest, List<String>>> = lock.withLock {
             val runnable = records.values.filter { it.runnable }
                 .sortedWith(compareBy<Record> { it.manifest.priority }.thenBy { it.manifest.id })
-            cacheKey = "${media.ref}|$episode|" + runnable.joinToString(",") { "${it.manifest.id}@${it.stored.sha256}#${prefsVersion(it.manifest.id)}" }
+            val langKey = prefs?.let { "|${it.subLang.trim().lowercase(Locale.ROOT)}/${it.dubLang.trim().lowercase(Locale.ROOT)}" }.orEmpty()
+            cacheKey = "${media.ref}|$episode$langKey|" + runnable.joinToString(",") { "${it.manifest.id}@${it.stored.sha256}#${prefsVersion(it.manifest.id)}" }
             runnable.map { it.manifest to Candidates.candidateRoutes(it.manifest, it.torrentAll) }
                 .filter { it.second.isNotEmpty() }
         }
@@ -433,7 +435,7 @@ class ExtensionRepositoryImpl(
             send(cached to enabledIds)
             return@channelFlow
         }
-        val params = streamParams(media, episode)
+        val params = streamParams(media, episode, prefs)
         val acc = Mutex()
         val fresh = ArrayList<SourceCandidate>()
         val incomplete = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1282,13 +1284,23 @@ class ExtensionRepositoryImpl(
          * Query of a `/streams` call. `titles` is [searchTitles]: the app's usual order, plus the titles kept from another provider
          * when a metadata fallback answered (BUG-143: Kitsu alone gave "Temppal: Item no Chikara" and no torrent matched).
          */
-        internal fun streamParams(media: Media, episode: Int): JsonObject {
+        internal fun streamParams(media: Media, episode: Int, prefs: SourcePrefs? = null): JsonObject {
             val titles = media.extensionSearchTitles()
             return buildJsonObject {
                 put("anilistId", media.ref.anilistId ?: 0)
+                media.ref.malId?.takeIf { it > 0 }?.let { put("malId", it) }
+                media.ref.kitsuId?.takeIf { it > 0 }?.let { put("kitsuId", it) }
                 put("titles", JsonArray(titles.map { JsonPrimitive(it) }))
                 put("episode", episode)
                 media.episodes?.let { put("episodeCount", it) }
+                prefs?.let { p ->
+                    val sub = p.subLang.trim().lowercase(Locale.ROOT)
+                    val dub = p.dubLang.trim().lowercase(Locale.ROOT)
+                    if (sub.isNotEmpty()) put("preferredLanguage", sub)
+                    val langs = listOf(sub, dub).filter { it.isNotEmpty() }.distinct()
+                    if (langs.isNotEmpty()) put("preferredLanguages", langs.joinToString(","))
+                    if (p.minQuality.rank() > app.nijiyome.model.Quality.P1080.rank()) put("resolution", p.minQuality.label())
+                }
                 put("stream", "0")
             }
         }

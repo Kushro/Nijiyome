@@ -45,4 +45,18 @@ class StreamParamsTitlesTest {
         assertEquals(212888, params["anilistId"]!!.jsonPrimitive.content.toInt())
         assertEquals("4", params["episode"]!!.jsonPrimitive.content)
     }
+
+    @Test
+    fun streamParamsIncludesLanguagePrefsAndMalId() {
+        val m = Media(
+            MediaRef(anilistId = 19815, malId = 19815), MediaKind.ANIME, "No Game No Life",
+            linkedMapOf("romaji" to "No Game No Life", "english" to "No Game, No Life"),
+            null, null, null, null, emptyList(), 12, null, null, null, null, "anilist",
+        )
+        val params = ExtensionRepositoryImpl.streamParams(m, 1, app.nijiyome.model.SourcePrefs(subLang = "es", dubLang = "ja"))
+        assertEquals(19815, params["malId"]!!.jsonPrimitive.content.toInt())
+        assertEquals("es", params["preferredLanguage"]!!.jsonPrimitive.content)
+        assertEquals("es,ja", params["preferredLanguages"]!!.jsonPrimitive.content)
+        assertEquals("12", params["episodeCount"]!!.jsonPrimitive.content)
+    }
 }

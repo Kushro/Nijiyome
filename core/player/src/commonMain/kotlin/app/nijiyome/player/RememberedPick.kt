@@ -30,10 +30,11 @@ fun pickMismatches(c: SourceCandidate, extEnabled: Boolean, prefs: SourcePrefs):
     val dubs = c.dubs.mapNotNull { LanguageCodes.normalize(it) }
     val wantSub = LanguageCodes.normalize(prefs.subLang)
     val wantDub = LanguageCodes.normalize(prefs.dubLang)
-    // Watchable in the user's languages = subtitles in the subtitle language, or audio in the dub language. Untagged torrents (both
-    // subs and dubs empty, e.g. Nyaa/SubsPlease releases without metadata) stay compatible instead of being silently discarded.
+    // Watchable in the user's languages = subtitles in the subtitle language, unenumerated multi-sub release, or audio in the dub language.
+    // Untagged torrents (both subs and dubs empty, e.g. Nyaa/SubsPlease releases without metadata) stay compatible instead of being silently discarded.
     val untaggedTorrent = c.kind == app.nijiyome.model.SourceKind.TORRENT && subs.isEmpty() && dubs.isEmpty()
-    val languageOk = untaggedTorrent || (wantSub != null && wantSub in subs) || (wantDub != null && wantDub in dubs) || (wantSub == null && wantDub == null)
+    val multiSubOk = wantSub != null && c.tags.multiSub && subs.size <= 1
+    val languageOk = untaggedTorrent || multiSubOk || (wantSub != null && wantSub in subs) || (wantDub != null && wantDub in dubs) || (wantSub == null && wantDub == null)
     if (!languageOk) out += PickMismatch.LANGUAGE
     return out
 }
