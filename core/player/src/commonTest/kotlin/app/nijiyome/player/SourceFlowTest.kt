@@ -217,5 +217,13 @@ class SourceFlowTest {
         // Disabled extension or too low quality also drop the remembered pick.
         assertEquals(PickMismatch.EXTENSION_OFF, pickMismatches(anizone.candidate, false, prefs).first())
         assertTrue(PickMismatch.QUALITY in pickMismatches(anizone.candidate.copy(quality = Quality.P480), true, prefs))
+        // An unenumerated multi-sub torrent (e.g. `[Erai-raws] ... [Multiple Subtitle]` with indexer-only `en` sub) remains compatible with `es` prefs.
+        val multiSubTorrent = SourceCandidate(
+            extId = "toko", extName = "Toko", kind = SourceKind.TORRENT, label = "Erai-raws", quality = Quality.P1080,
+            subs = listOf("en"), dubs = listOf("ja"),
+            torrent = app.nijiyome.model.TorrentInfo("a".repeat(40)),
+            tags = app.nijiyome.model.ReleaseTags(multiSub = true, batch = true),
+        )
+        assertTrue(pickMismatches(multiSubTorrent, true, prefs).isEmpty())
     }
 }

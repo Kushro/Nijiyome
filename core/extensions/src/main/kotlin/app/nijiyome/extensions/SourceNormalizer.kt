@@ -25,8 +25,20 @@ object SourceNormalizer {
 
     fun normalize(raw: JsonObject, providerName: String, chunkPriority: Int?): JsonObject {
         val url = raw.str("url").orEmpty()
-        // android wave: entries that only say `type` (or `isTorrent`) keep it, so torrent entries survive the `torrent` route filter.
-        val sourceType = if (raw.str("sourceType") == null && raw.bool("isTorrent") == true) "torrent" else classify(raw.str("sourceType") ?: raw.str("type"), url)
+        val hasTorrentMetadata = raw.bool("isTorrent") == true ||
+            raw.str("magnetLink") != null ||
+            raw.str("magnet") != null ||
+            raw.str("infoHash") != null ||
+            raw.str("hash") != null
+        // android wave: entries that only say `type` (or carry torrent metadata like `magnetLink` / `infoHash`) keep torrent classification,
+        // so torrent entries survive the `torrent` route filter.
+        val sourceType = if (raw.str("sourceType") == null && raw.str("type") == null && hasTorrentMetadata) {
+            "torrent"
+        } else if (raw.str("sourceType") == null && raw.bool("isTorrent") == true) {
+            "torrent"
+        } else {
+            classify(raw.str("sourceType") ?: raw.str("type"), url)
+        }
         val audio = raw.str("audioLanguage")
         val language = raw.str("language") ?: audio
         val priority = raw.int("providerPriority") ?: chunkPriority ?: 100
@@ -56,9 +68,10 @@ object SourceNormalizer {
     fun classify(declared: String?, url: String): String {
         val d = declared?.lowercase(Locale.ROOT)
         if (d == "hls" || d == "mp4" || d == "torrent" || d == "embed") return d
-        val path = url.substringBefore('?').lowercase(Locale.ROOT)
+        val lowerUrl = url.lowercase(Locale.ROOT)
+        val path = lowerUrl.substringBefore('?')
         return when {
-            url.startsWith("magnet:") || path.endsWith(".torrent") -> "torrent"
+            lowerUrl.startsWith("magnet:") || path.endsWith(".torrent") -> "torrent"
             path.endsWith(".m3u8") -> "hls"
             path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".webm") || path.endsWith(".mkv") -> "mp4"
             else -> "embed"

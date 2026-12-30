@@ -257,4 +257,40 @@ class CandidatesTest {
         assertTrue(JsEngine.CALL_TIMEOUT_MS >= 40_000)
         assertTrue(JsEngine.CALL_TIMEOUT_MS > ExtensionHost.DEFAULT_PROVIDER_TIMEOUT_MS)
     }
+
+    @Test
+    fun eraiRawsMultipleSubtitleBatchAndMergedDuplicateKeepRicherTags() {
+        val hash = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+        val magnetShort = "magnet:?xt=urn:btih:$hash&dn=No+Game+No+Life"
+        val magnetWithTrackers = "$magnetShort&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80"
+        val c = Candidates.mapCandidates(
+            "nijiyome.extension.toko",
+            "Toko",
+            body(
+                """{"sources":[
+                {"source":"seadex","type":"torrent","infoHash":"$hash","url":"$magnetShort","torrentTitle":"[Erai-raws] No Game No Life - 01 ~ 12 [1080p]"},
+                {"source":"nyaa","type":"torrent","magnetLink":"$magnetWithTrackers","seeders":180,"leechers":12,"fileSize":"15.2 GiB",
+                 "torrentTitle":"[Erai-raws] No Game No Life - 01 ~ 12 [1080p][Multiple Subtitle]"}
+                ]}""",
+            ),
+        )
+        assertEquals(1, c.size)
+        val item = c.single()
+        assertEquals("Erai-raws", item.label)
+        assertEquals(Quality.P1080, item.quality)
+        assertEquals(EpisodeRange(1, 12), item.tags.episodes)
+        assertTrue(item.tags.batch)
+        assertTrue(item.tags.multiSub)
+        assertTrue(item.tags.seadexBest)
+        assertEquals(180, item.torrent!!.seeders)
+        assertEquals(magnetWithTrackers, item.torrent!!.magnet)
+    }
+
+    @Test
+    fun normalizerClassifiesUntypedMagnetLinkAndInfoHashAsTorrent() {
+        val raw = body("""{"magnetLink":"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567","torrentTitle":"[Erai-raws] No Game No Life - 01 ~ 12 [1080p][Multiple Subtitle]"}""")
+        val norm = SourceNormalizer.normalize(raw, "nyaa", 10)
+        assertEquals("torrent", (norm["type"] as JsonPrimitive).content)
+        assertEquals("torrent", (norm["sourceType"] as JsonPrimitive).content)
+    }
 }

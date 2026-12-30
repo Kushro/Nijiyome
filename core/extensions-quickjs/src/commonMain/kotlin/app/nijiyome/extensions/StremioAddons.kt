@@ -177,25 +177,29 @@ object StremioWire {
         return matches.singleOrNull()
     }
 
-    /** `{ streams: [...] }` -> candidates of [addon] in answer order; labels repeated get `#n`. */
+    /** `{ streams: [...] }` -> candidates of [addon] in answer order; labels repeated get quality / `#n` and duplicate info-hashes merge. */
     fun streamsToCandidates(addon: StremioAddon, body: JsonElement?): List<SourceCandidate> {
         val streams = ((body as? JsonObject)?.get("streams") as? JsonArray).orEmpty()
         val extId = StremioCandidateSource.EXT_ID_PREFIX + addon.id
         val out = ArrayList<SourceCandidate>()
+        fun uniqueLabel(kind: SourceKind, base: String, quality: Quality): String {
+            if (out.none { it.kind == kind && it.label == base }) return base
+            val q = quality.label()
+            val withQ = "$base $q"
+            if (q.isNotEmpty() && out.none { it.kind == kind && it.label == withQ }) return withQ
+            var n = 2
+            while (out.any { it.kind == kind && it.label == "$base #$n" }) n++
+            return "$base #$n"
+        }
         for (el in streams) {
             val s = el as? JsonObject ?: continue
             val nameLine = (s.text("name") ?: s.text("title") ?: addon.name).lineSequence().first().trim()
             val titleText = s.text("title") ?: s.text("description") ?: ""
-            val quality = Quality.parse(listOf(nameLine, titleText).firstNotNullOfOrNull { q -> QUALITY.find(q)?.value })
             val hints = s["behaviorHints"] as? JsonObject
+            val behaviorFilename = hints?.text("filename")
+            val quality = Quality.parse(listOfNotNull(nameLine, behaviorFilename, titleText).firstNotNullOfOrNull { q -> QUALITY.find(q)?.value })
             val headers = ((hints?.get("proxyHeaders") as? JsonObject)?.get("request") as? JsonObject)
                 ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { k to it } }?.toMap().orEmpty()
-            var label = nameLine.ifEmpty { addon.name }
-            if (out.any { it.label == label }) {
-                var n = 2
-                while (out.any { it.label == "$label #$n" }) n++
-                label = "$label #$n"
-            }
             val url = s.text("url")
             val infoHash = s.text("infoHash")?.let { Candidates.hexInfoHash(it) }
             when {
@@ -206,27 +210,91 @@ object StremioWire {
                         path.endsWith(".mpd") -> continue
                         else -> "MP4"
                     }
+                    val label = uniqueLabel(SourceKind.WEB, nameLine.ifEmpty { addon.name }, quality)
+                    val trackHints = Candidates.parseTrackHints(
+                        releaseName = null,
+                        note = titleText.takeIf { it.isNotBlank() },
+                        label = nameLine,
+                        existingSubs = emptyList(),
+                        existingDubs = emptyList(),
+                        explicitDualAudio = false,
+                        explicitIsDub = false,
+                    )
                     out += SourceCandidate(
                         extId = extId, extName = addon.name, kind = SourceKind.WEB, label = label, quality = quality,
-                        container = container, reliability = INITIAL_RELIABILITY,
+                        container = container, subs = trackHints.subs, dubs = trackHints.dubs, reliability = INITIAL_RELIABILITY,
                         note = titleText.lineSequence().firstOrNull()?.trim()?.takeIf { it.isNotEmpty() && it != nameLine },
                         web = WebInfo(url = url, headers = headers),
+                        tags = ReleaseTags(dualAudio = trackHints.dualAudio, multiSub = trackHints.multiSub),
                     )
                 }
                 infoHash != null -> {
-                    val release = titleText.lineSequence().firstOrNull()?.trim().orEmpty()
+                    val releaseLine = titleText.lineSequence().firstOrNull()?.trim().orEmpty()
+                    val release = behaviorFilename?.takeIf { it.isNotBlank() } ?: releaseLine
                     var tags = if (release.isNotEmpty()) parseRelease(release) else ReleaseTags()
+                    if (releaseLine.isNotEmpty() && releaseLine != release) {
+                        val lineTags = parseRelease(releaseLine)
+                        tags = tags.copy(
+                            group = tags.group ?: lineTags.group,
+                            episodes = tags.episodes ?: lineTags.episodes,
+                            season = tags.season ?: lineTags.season,
+                            source = tags.source ?: lineTags.source,
+                            codec = tags.codec ?: lineTags.codec,
+                            bitDepth = tags.bitDepth ?: lineTags.bitDepth,
+                            dualAudio = tags.dualAudio || lineTags.dualAudio,
+                            multiSub = tags.multiSub || lineTags.multiSub,
+                            batch = tags.batch || lineTags.batch,
+                        )
+                    }
                     if (tags.resolution == Quality.UNKNOWN) tags = tags.copy(resolution = quality)
+                    val trackHints = Candidates.parseTrackHints(
+                        releaseName = release.takeIf { it.isNotEmpty() },
+                        note = titleText.takeIf { it.isNotBlank() },
+                        label = nameLine,
+                        existingSubs = emptyList(),
+                        existingDubs = emptyList(),
+                        explicitDualAudio = tags.dualAudio,
+                        explicitIsDub = false,
+                        explicitMultiSub = tags.multiSub,
+                    )
+                    if (trackHints.dualAudio) tags = tags.copy(dualAudio = true)
+                    if (trackHints.multiSub) tags = tags.copy(multiSub = true)
                     val fileIdx = (s["fileIdx"] as? JsonPrimitive)?.intOrNull
-                    val magnet = "magnet:?xt=urn:btih:$infoHash" + (if (release.isNotEmpty()) "&dn=" + URLEncoder.encode(release, "UTF-8") else "")
-                    out += SourceCandidate(
-                        extId = extId, extName = addon.name, kind = SourceKind.TORRENT, label = tags.group ?: label,
-                        quality = if (quality == Quality.UNKNOWN) tags.resolution else quality,
+                    val trackers = strings(s["sources"])
+                        .filter { it.startsWith("tracker:", ignoreCase = true) }
+                        .map { it.substring("tracker:".length).trim() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                    val magnet = buildString {
+                        append("magnet:?xt=urn:btih:").append(infoHash)
+                        if (release.isNotEmpty()) append("&dn=").append(URLEncoder.encode(release, "UTF-8"))
+                        trackers.forEach { tr -> append("&tr=").append(URLEncoder.encode(tr, "UTF-8")) }
+                    }
+                    val sizeBytes = (hints?.get("videoSize") as? JsonPrimitive)?.let { Candidates.sizeOf(it) }
+                        ?: SIZE_TOKEN.find(titleText)?.groupValues?.get(1)?.let { Candidates.sizeOf(JsonPrimitive(it)) }
+                    val finalQuality = if (quality == Quality.UNKNOWN) tags.resolution else quality
+                    val candidate = SourceCandidate(
+                        extId = extId, extName = addon.name, kind = SourceKind.TORRENT,
+                        label = uniqueLabel(SourceKind.TORRENT, tags.group ?: nameLine.ifEmpty { addon.name }, finalQuality),
+                        quality = finalQuality,
+                        subs = trackHints.subs,
+                        dubs = trackHints.dubs,
                         reliability = INITIAL_RELIABILITY,
                         note = fileIdx?.let { "file $it" },
-                        torrent = TorrentInfo(infoHash = infoHash, seeders = SEEDERS.find(titleText)?.groupValues?.get(1)?.toIntOrNull(), magnet = magnet),
+                        torrent = TorrentInfo(
+                            infoHash = infoHash,
+                            sizeBytes = sizeBytes,
+                            seeders = SEEDERS.find(titleText)?.groupValues?.get(1)?.toIntOrNull(),
+                            magnet = magnet,
+                        ),
                         tags = tags,
                     )
+                    val dup = out.indexOfFirst { it.torrent?.infoHash == infoHash }
+                    if (dup >= 0) {
+                        out[dup] = SourceDedup.mergeTorrent(out[dup], candidate)
+                    } else {
+                        out += candidate
+                    }
                 }
             }
         }
@@ -235,6 +303,7 @@ object StremioWire {
 
     private val QUALITY = Regex("(?i)\\b(2160p|4k|1440p|1080p|720p|480p)\\b")
     private val SEEDERS = Regex("👤\\s*(\\d+)")
+    private val SIZE_TOKEN = Regex("(?:💾|📦)\\s*([0-9]+(?:[.,][0-9]+)?\\s*(?:[KMGT]i?B))", RegexOption.IGNORE_CASE)
 
     private fun strings(el: JsonElement?): List<String> =
         (el as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.takeIf { s -> s.isNotEmpty() } }

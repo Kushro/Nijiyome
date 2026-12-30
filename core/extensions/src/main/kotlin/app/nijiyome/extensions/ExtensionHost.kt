@@ -402,6 +402,8 @@ class ExtensionHost(
     /** SourceOptions of the bundle API from the legacy query keys (routes.v1.json `queryParams.sourceOptions`). */
     internal fun sourceOptions(params: JsonObject): JsonObject = buildJsonObject {
         put("anilistId", params.num("anilistId")?.takeIf { it > 0 } ?: 0)
+        params.num("malId")?.takeIf { it > 0 }?.let { put("malId", it) }
+        params.num("kitsuId")?.takeIf { it > 0 }?.let { put("kitsuId", it) }
         put("titles", JsonArray(titles(params).map { JsonPrimitive(it) }))
         put("episode", params.num("episode") ?: 1)
         put("resolution", params.str("resolution") ?: "1080p")

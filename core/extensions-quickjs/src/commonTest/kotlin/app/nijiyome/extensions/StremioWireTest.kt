@@ -138,4 +138,33 @@ class StremioWireTest {
             server.close()
         }
     }
+
+    @Test
+    fun torrentioMultiSubBatchExtractsHintsSizeTrackersAndUniqueLabels() {
+        val body = Json.parseToJsonElement(
+            """{"streams":[
+                {"name":"Torrentio\n1080p",
+                 "title":"[Erai-raws] No Game No Life - 01 ~ 12 [1080p][Multiple Subtitle]\n👤 145 💾 15.23 GB ⚙️ NyaaSi\n🇬🇧 / 🇪🇸 / 🇲🇽 / 🇧🇷",
+                 "infoHash":"1111111111111111111111111111111111111111",
+                 "sources":["tracker:http://nyaa.tracker.wf:7777/announce","dht:1111"]},
+                {"name":"Torrentio\n720p",
+                 "title":"[Erai-raws] No Game No Life - 01 ~ 12 [720p][Multiple Subtitle]\n👤 40 💾 7.5 GB ⚙️ NyaaSi",
+                 "infoHash":"2222222222222222222222222222222222222222"}
+            ]}""",
+        )
+        val c = StremioWire.streamsToCandidates(addon(), body)
+        assertEquals(2, c.size)
+        val first = c[0]
+        assertEquals("Erai-raws", first.label)
+        assertEquals(Quality.P1080, first.quality)
+        assertTrue(first.tags.multiSub)
+        assertTrue(first.tags.batch)
+        assertTrue(first.subs.containsAll(listOf("en", "es-es", "es-419", "pt-br")))
+        assertEquals(145, first.torrent?.seeders)
+        assertEquals(15_230_000_000L, first.torrent?.sizeBytes)
+        assertTrue(first.torrent?.magnet?.contains("&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce") == true)
+        // Second stream with the same release group gets its quality appended so sourceKey stays unique.
+        assertEquals("Erai-raws 720p", c[1].label)
+        assertTrue(c[1].tags.multiSub && c[1].tags.batch)
+    }
 }

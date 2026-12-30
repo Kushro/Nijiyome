@@ -57,5 +57,15 @@ class SourceSortTest {
         assertEquals(Quality.P1080.rank().toDouble(), best[CompareColumn.RESOLUTION])
         assertEquals(200.0, best[CompareColumn.SIZE])
         assertEquals(listOf(RuleMiss.BELOW_QUALITY), ruleMisses(list[0], SourcePrefs(minQuality = Quality.P1080, subLang = "")))
+
+        val multiSubIndexerEn = RankedSource(
+            candidate = SourceCandidate(
+                extId = "toko", extName = "Toko", kind = SourceKind.TORRENT, label = "Erai-raws",
+                quality = Quality.P1080, subs = listOf("en"), dubs = listOf("ja"),
+                tags = app.nijiyome.model.ReleaseTags(multiSub = true, batch = true),
+            ),
+            score = 68f,
+        )
+        assertEquals(emptyList(), ruleMisses(multiSubIndexerEn, SourcePrefs(minQuality = Quality.P720, subLang = "es")))
     }
 }

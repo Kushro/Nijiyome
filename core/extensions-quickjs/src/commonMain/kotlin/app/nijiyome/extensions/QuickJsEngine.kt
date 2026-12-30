@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package app.nijiyome.extensions
 
+import app.nijiyome.model.Quality
+import app.nijiyome.release.parseRelease
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.QuickJsException
 import com.dokar.quickjs.QuickJsInterruptedException
@@ -208,6 +210,7 @@ internal class QuickJsSession(
             b64(ByteArray(n).also { random.nextBytes(it) })
         }
         qjs.function("__host_html") { a -> html.op(a[0].toString(), (a[1] as Number).toInt(), a[2].toString()) }
+        qjs.function("__host_anitomy") { a -> anitomyJson(a.getOrNull(0)?.toString().orEmpty()) }
         // op: new | navigate | evaluate | cookies | close; resolves to the JSON envelope {"ok":true,"value":..} / {"ok":false,"error":".."}
         browser?.let { bridge ->
             qjs.asyncFunction("__host_browser") { a ->
@@ -372,6 +375,43 @@ internal class QuickJsSession(
         const val ABANDONED_FETCH = "{\"error\":\"Extension call already answered\"}"
         const val ABANDONED_BROWSER = "{\"ok\":false,\"error\":\"Extension call already answered\"}"
         private val CLOSER = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        /**
+         * Implements `__nijiyome_anitomy__(filename)` / `__tatakai_anitomy__(filename)` using `:core:release` [parseRelease] so `.kai`
+         * extensions receive structured anime title, group, single/batch episode range (`["01","12"]`), resolution, source, codec,
+         * dual-audio, multi-sub and batch tags instead of an empty `{}`.
+         */
+        internal fun anitomyJson(filename: String): String {
+            if (filename.isBlank()) return "{}"
+            val tags = parseRelease(filename)
+            return buildJsonObject {
+                put("file_name", filename)
+                tags.group?.let { put("release_group", it) }
+                tags.title?.let { put("anime_title", it) }
+                tags.season?.let { put("anime_season", it.toString()) }
+                tags.episodes?.let { r ->
+                    if (r.first == r.last) {
+                        put("episode_number", r.first.toString().padStart(2, '0'))
+                    } else {
+                        put(
+                            "episode_number",
+                            JsonArray(listOf(JsonPrimitive(r.first.toString().padStart(2, '0')), JsonPrimitive(r.last.toString().padStart(2, '0')))),
+                        )
+                    }
+                }
+                if (tags.resolution != Quality.UNKNOWN) put("video_resolution", tags.resolution.label())
+                tags.source?.let { put("source", it.label()) }
+                val videoTerms = listOfNotNull(tags.codec?.label(), tags.bitDepth?.let { "$it-bit" })
+                if (videoTerms.size == 1) {
+                    put("video_term", videoTerms[0])
+                } else if (videoTerms.size > 1) {
+                    put("video_term", JsonArray(videoTerms.map(::JsonPrimitive)))
+                }
+                if (tags.dualAudio) put("audio_term", "Dual Audio")
+                if (tags.multiSub) put("subtitles", "Multiple Subtitle")
+                if (tags.batch) put("release_information", "Batch")
+            }.toString()
+        }
     }
 }
 

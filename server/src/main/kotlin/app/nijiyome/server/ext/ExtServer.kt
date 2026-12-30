@@ -1054,10 +1054,14 @@ class ExtServer private constructor(
                 put("anilistId", (input["anilistId"] as? JsonPrimitive)?.longOrNull?.coerceAtLeast(0) ?: 0)
                 put("titles", JsonArray(titles.map(::JsonPrimitive)))
                 put("episode", ((input["episode"] as? JsonPrimitive)?.longOrNull ?: 1).coerceAtLeast(1))
+                (input["episodeCount"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }?.let { put("episodeCount", it) }
                 put("stream", "0")
-                put("resolution", "1080p")
+                put("resolution", input.str("resolution")?.takeIf { it.isNotEmpty() } ?: "1080p")
+                input.str("preferredLanguage")?.takeIf { it.isNotEmpty() }?.let { put("preferredLanguage", it) }
+                input.str("preferredLanguages")?.takeIf { it.isNotEmpty() }?.let { put("preferredLanguages", it) }
                 putJsonObject("providerOptions") { put("timeoutMs", minOf(timeoutMs, 25_000)) }
                 (input["malId"] as? JsonPrimitive)?.longOrNull?.let { put("malId", it) }
+                (input["kitsuId"] as? JsonPrimitive)?.longOrNull?.let { put("kitsuId", it) }
             }
         }
 

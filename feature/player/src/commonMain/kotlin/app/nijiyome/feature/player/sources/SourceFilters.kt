@@ -37,7 +37,9 @@ private fun candidateSubCodes(s: RankedSource): List<String> =
 private fun isMultiDubCandidate(s: RankedSource): Boolean =
     candidateDubCodes(s).size >= 3 ||
         s.candidate.note.orEmpty().contains("multi-dub", ignoreCase = true) ||
-        s.candidate.note.orEmpty().contains("multidub", ignoreCase = true)
+        s.candidate.note.orEmpty().contains("multidub", ignoreCase = true) ||
+        s.candidate.note.orEmpty().contains("tri-audio", ignoreCase = true) ||
+        s.candidate.note.orEmpty().contains("multi dub", ignoreCase = true)
 
 private fun isDualAudioCandidate(s: RankedSource): Boolean =
     s.candidate.tags.dualAudio || candidateDubCodes(s).size >= 2
@@ -58,16 +60,31 @@ private fun isSubCandidate(s: RankedSource): Boolean {
         !isDubCandidate(s)
 }
 
+private val COMMON_MULTI_SUB_LANGS = setOf("EN", "ES", "PT", "FR", "DE", "IT", "AR", "RU")
+
 private fun langMatches(candidateCodes: List<String>, selected: Set<String>): Boolean {
     if (selected.isEmpty()) return true
     return selected.any { want ->
-        val w = want.uppercase()
+        val w = langCode(want)
         candidateCodes.any { have ->
             have.equals(w, ignoreCase = true) ||
                 have.startsWith("$w-", ignoreCase = true) ||
                 w.startsWith("$have-", ignoreCase = true)
         }
     }
+}
+
+/**
+ * Matches subtitle language filters, also letting unenumerated `multiSub` releases (such as `[Erai-raws] ... [Multiple Subtitle]` with
+ * no explicit track list or only a default indexer hint) appear when filtering by a common multi-sub language like `ES`.
+ */
+private fun subLangMatches(s: RankedSource, subCodes: List<String>, selected: Set<String>): Boolean {
+    if (selected.isEmpty()) return true
+    if (langMatches(subCodes, selected)) return true
+    if (s.candidate.tags.multiSub && subCodes.size <= 1) {
+        return selected.any { want -> langCode(want).substringBefore('-') in COMMON_MULTI_SUB_LANGS }
+    }
+    return false
 }
 
 /** Empty sets = no constraint (a set is "any of"); a `true` flag = "must have". */
@@ -120,7 +137,7 @@ data class SourceFilters(
             (!debridOnly || c.debrid?.cached == true) &&
             modeOk &&
             langMatches(dubCodes, audioLangs) &&
-            langMatches(subCodes, subLangs)
+            subLangMatches(s, subCodes, subLangs)
     }
 
     /** The sources that pass, in the given (ranked) order. */
@@ -306,17 +323,29 @@ fun langsLabel(list: List<String>): String? = list.takeIf { it.isNotEmpty() }?.j
 /** Track languages shown before "+N" (BUG-065, same as the desktop's `LANGS_SHOWN`). */
 const val LANGS_SHOWN = 6
 
+private val ISO3_TO_ISO1 = mapOf(
+    "eng" to "en", "spa" to "es", "esp" to "es", "esl" to "es", "jpn" to "ja", "jap" to "ja",
+    "por" to "pt", "fre" to "fr", "fra" to "fr", "ger" to "de", "deu" to "de", "ita" to "it",
+    "rus" to "ru", "ara" to "ar", "chi" to "zh", "zho" to "zh", "chs" to "zh", "cht" to "zh",
+    "kor" to "ko", "ind" to "id", "vie" to "vi", "tha" to "th", "pol" to "pl", "tur" to "tr",
+    "hin" to "hi", "ukr" to "uk", "msa" to "ms", "may" to "ms", "dut" to "nl", "nld" to "nl",
+    "swe" to "sv", "fin" to "fi", "nor" to "no", "dan" to "da", "heb" to "he", "gre" to "el",
+    "ell" to "el", "cze" to "cs", "ces" to "cs", "hun" to "hu", "rum" to "ro", "ron" to "ro",
+)
+
 private val LANGUAGE_NAMES = listOf(
-    "english" to "en", "spanish" to "es", "español" to "es", "castilian" to "es", "portuguese" to "pt", "french" to "fr", "german" to "de",
+    "english" to "en", "spanish" to "es", "español" to "es", "espanol" to "es", "castilian" to "es", "castellano" to "es",
+    "latino" to "es", "portuguese" to "pt", "french" to "fr", "german" to "de", "deutsch" to "de",
     "italian" to "it", "russian" to "ru", "arabic" to "ar", "japanese" to "ja", "chinese" to "zh", "korean" to "ko", "hindi" to "hi",
     "indonesian" to "id", "thai" to "th", "vietnamese" to "vi", "turkish" to "tr", "polish" to "pl", "malay" to "ms", "dutch" to "nl",
     "swedish" to "sv", "ukrainian" to "uk", "hebrew" to "he",
 )
 
 /**
- * BUG-065 (port of the desktop's `lang_code`): a track language as a short code. Codes stay (`es-419` -> `ES-419`); track names become
- * ISO 639 with region (`ENGLISH (CR ENGLISH)` -> `EN`, `PORTUGUESE (CR PORTUGUESE(BRAZIL))` -> `PT-BR`, `CHINESE (TRADITIONAL)` ->
- * `ZH-HANT`). Unknown names stay as they are, upper-cased.
+ * BUG-065 (port of the desktop's `lang_code`): a track language as a short code. Codes stay (`es-419` -> `ES-419`); ISO 639-2 codes
+ * normalize to ISO 639-1 (`spa-la` -> `ES-419`, `por-br` -> `PT-BR`, `eng` -> `EN`); track names become ISO 639 with region
+ * (`ENGLISH (CR ENGLISH)` -> `EN`, `PORTUGUESE (CR PORTUGUESE(BRAZIL))` -> `PT-BR`, `CHINESE (TRADITIONAL)` -> `ZH-HANT`).
+ * Unknown names stay as they are, upper-cased.
  */
 fun langCode(raw: String): String {
     val s = raw.trim()
@@ -324,14 +353,24 @@ fun langCode(raw: String): String {
     val head = parts.first()
     val isCode = head.length in 2..3 && head.all { it.isLetter() && it.code < 128 } &&
         parts.drop(1).all { p -> p.length in 2..4 && p.all { it.isLetterOrDigit() && it.code < 128 } }
-    if (isCode) return s.replace('_', '-').uppercase()
+    if (isCode) {
+        val headLower = head.lowercase()
+        val normHead = (ISO3_TO_ISO1[headLower] ?: headLower).uppercase()
+        val rest = parts.drop(1).map { p ->
+            when (val pl = p.lowercase()) {
+                "la", "lat", "mx" -> if (normHead == "ES") "419" else pl.uppercase()
+                else -> pl.uppercase()
+            }
+        }
+        return if (rest.isEmpty()) normHead else (listOf(normHead) + rest).joinToString("-")
+    }
     val lower = s.lowercase()
     val name = lower.substringBefore('(').trim()
     val code = LANGUAGE_NAMES.firstOrNull { (n, _) -> name == n || name.startsWith("$n ") }?.second ?: return s.uppercase()
     val region = when {
         "brazil" in lower -> "BR"
-        "latin" in lower || "419" in lower -> "419"
-        code == "es" && ("spain" in lower || "castilian" in lower || "europe" in lower) -> "ES"
+        "latin" in lower || "latino" in lower || "419" in lower -> "419"
+        code == "es" && ("spain" in lower || "castilian" in lower || "castellano" in lower || "europe" in lower) -> "ES"
         code == "pt" && "portugal" in lower -> "PT"
         "traditional" in lower -> "HANT"
         "simplified" in lower -> "HANS"

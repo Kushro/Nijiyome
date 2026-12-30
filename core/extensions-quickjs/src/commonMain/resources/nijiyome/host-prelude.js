@@ -11,7 +11,7 @@
   'use strict';
 
   var hostLog = g.__host_log, hostSleep = g.__host_sleep, hostFetch = g.__host_fetch;
-  var hostHash = g.__host_hash, hostHmac = g.__host_hmac, hostRandom = g.__host_random, hostHtml = g.__host_html;
+  var hostHash = g.__host_hash, hostHmac = g.__host_hmac, hostRandom = g.__host_random, hostHtml = g.__host_html, hostAnitomy = g.__host_anitomy;
   var START = Date.now();
 
   // ---------------------------------------------------------------- base64 / utf8 ----------------------------------------------------
@@ -592,7 +592,10 @@
     }
     return new Cheerio(H('parse', 0, html));
   };
-  g.__nijiyome_anitomy__ = function () { return {}; };
+  g.__nijiyome_anitomy__ = function (filename) {
+    if (typeof filename !== 'string' || !filename) return {};
+    try { return typeof hostAnitomy === 'function' ? JSON.parse(hostAnitomy(filename)) : {}; } catch (e) { return {}; }
+  };
   // Legacy names (globals.v1.md section 1): .kai bundles built for the previous host call these. Same function objects.
   g.__tatakai_fetch__ = g.__nijiyome_fetch__;
   g.__tatakai_parse_html__ = g.__nijiyome_parse_html__;

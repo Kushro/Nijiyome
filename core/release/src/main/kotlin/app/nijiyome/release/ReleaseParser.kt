@@ -261,7 +261,9 @@ internal fun parseReleaseImpl(name: String): ReleaseTags {
     val dualAudio = sp.indices.any { i ->
         val w = sp[i].word
         val next = sp.getOrNull(i + 1)?.word ?: ""
-        w == "dualaudio" || w == "multiaudio" || ((w == "dual" || w == "multi") && (next == "audio" || next == "audios"))
+        w in DUAL_AUDIO_WORDS ||
+            ((w == "dual" || w == "multi" || w == "tri" || w == "quad") && (next == "audio" || next == "audios")) ||
+            ((w == "dual" || w == "multi") && (next == "dub" || next == "dubs"))
     }
     val langs = LinkedHashSet<String>()
     for (s in sp) if (s.bracketed && s.word in SUB_LANGS) langs.add(s.word)
@@ -296,7 +298,12 @@ private val RANGE_PREFIX_STOP = setOf("season", "seasons", "saison", "temporada"
 private val EPISODE_WORDS = setOf("ep", "eps", "episode", "episodes", "episodio", "capitulo")
 private val BARE_NUMBER_PREV_STOP = setOf("no", "season", "seasons", "saison", "temporada", "part", "vol", "volume", "cour", "movie")
 private val BARE_HEIGHTS = setOf("480", "720", "1080", "1440", "2160")
-private val MULTISUB_WORDS = setOf("multisub", "multisubs", "multisubtitle", "multisubtitles")
+private val DUAL_AUDIO_WORDS = setOf("dualaudio", "multiaudio", "triaudio", "quadaudio", "dualdub", "multidub", "multidubs")
+private val MULTISUB_WORDS = setOf(
+    "multisub", "multisubs", "multisubtitle", "multisubtitles",
+    "multiplesub", "multiplesubs", "multiplesubtitle", "multiplesubtitles",
+    "msub", "msubs", "multilenguaje",
+)
 private val SUB_NEXT_WORDS = setOf("sub", "subs", "subtitle", "subtitles", "subbed")
 private val BATCH_WORDS = setOf("batch", "complete", "bdbox", "boxset")
 

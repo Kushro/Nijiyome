@@ -179,4 +179,56 @@ class SourceRankingTest {
     fun langCodesNormalize() {
         assertEquals(listOf("es", "en"), langCodes(listOf("es-419", "und", "EN", "", "es_ES")))
     }
+
+    @Test
+    fun multiSubBatchOutranksEnglishSingleForSpanishSubPrefs() {
+        val prefs = SourcePrefs(subLang = "es", dubLang = "ja", minQuality = Quality.P720)
+        val eraiBatch = torrent(100).let {
+            it.copy(
+                label = "Erai-raws",
+                dubs = listOf("ja"),
+                subs = emptyList(),
+                tags = it.tags.copy(group = "Erai-raws", multiSub = true, batch = true),
+            )
+        }
+        val eraiBatchWithIndexerEn = eraiBatch.copy(subs = listOf("en"))
+        val engSingle = torrent(80).copy(label = "SubsPlease", subs = listOf("en"), dubs = listOf("ja"))
+        val explicitEsBatch = eraiBatch.copy(label = "ExplicitES", subs = listOf("es-419"))
+        val explicitEsSingle = engSingle.copy(label = "ExplicitESSingle", subs = listOf("es"))
+
+        // Multi-sub batch gets MULTI_SUB_BONUS (+7) which overcomes BATCH_PENALTY (-5) against English-only singles.
+        assertTrue(score(eraiBatch, prefs, true) > score(engSingle, prefs, true))
+        assertTrue(score(eraiBatchWithIndexerEn, prefs, true) > score(engSingle, prefs, true))
+        // Explicit Spanish match (+10) still beats unenumerated multi-sub (+7).
+        assertTrue(score(explicitEsBatch, prefs, true) > score(eraiBatch, prefs, true))
+        assertTrue(score(explicitEsSingle, prefs, true) > score(explicitEsBatch, prefs, true))
+    }
+
+    @Test
+    fun regionalAndIso3LanguageCodesMatchPreferencesWithoutForeignDubPenalty() {
+        val esSubJaDub = SourcePrefs(subLang = "es", dubLang = "ja")
+        val latSub = torrent(50).copy(subs = listOf("es-419"), dubs = listOf("ja"))
+        val plainEsSub = torrent(50).copy(subs = listOf("es"), dubs = listOf("ja"))
+        val spaSub = torrent(50).copy(subs = listOf("spa"), dubs = listOf("jpn"))
+        assertTrue(abs(score(latSub, esSubJaDub, true) - score(plainEsSub, esSubJaDub, true)) < 1e-4f)
+        assertTrue(abs(score(spaSub, esSubJaDub, true) - score(plainEsSub, esSubJaDub, true)) < 1e-4f)
+
+        val esDubPrefs = SourcePrefs(subLang = "es", dubLang = "es")
+        val latDub = torrent(50).copy(dubs = listOf("es-419"))
+        val castDub = torrent(50).copy(dubs = listOf("es-es"))
+        val ruDub = torrent(50).copy(dubs = listOf("ru"))
+        assertTrue(abs(score(latDub, esDubPrefs, true) - score(castDub, esDubPrefs, true)) < 1e-4f)
+        // Regional Spanish dub gets +6 instead of -FOREIGN_DUB_PENALTY (-15), a 21-point swing over Russian dub.
+        assertTrue(abs(score(latDub, esDubPrefs, true) - score(ruDub, esDubPrefs, true) - (6f + FOREIGN_DUB_PENALTY)) < 1e-4f)
+    }
+
+    @Test
+    fun enumeratedMultiSubWithoutPreferredLanguageDoesNotGetMultiSubBonus() {
+        val prefs = SourcePrefs(subLang = "es", dubLang = "ja")
+        val enumeratedNoEs = torrent(50).let {
+            it.copy(subs = listOf("en", "fr", "de"), dubs = listOf("ja"), tags = it.tags.copy(multiSub = true))
+        }
+        val plainEn = torrent(50).copy(subs = listOf("en"), dubs = listOf("ja"))
+        assertTrue(abs(score(enumeratedNoEs, prefs, true) - score(plainEn, prefs, true)) < 1e-4f)
+    }
 }
